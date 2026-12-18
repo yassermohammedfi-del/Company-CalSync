@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, Settings } from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
@@ -113,35 +112,46 @@ export default function App() {
     }
   }, []);
 
+  // WebSocket: connect, disconnect, and reconnect with Firebase auth changes.
   useEffect(() => {
     let ws: WebSocket | null = null;
     let active = true;
+    let connectionAttempt = 0;
 
-    const connectOfficeWs = async () => {
+    const connectOfficeWs = async (user: typeof auth.currentUser) => {
+      const attempt = ++connectionAttempt;
+
+      // Close any previous connection before opening a new one.
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
+
+      if (!user) {
+        console.info('Office WebSocket: waiting for login.');
+        return;
+      }
+
       try {
-        await auth.authStateReady();
-
-        const user = auth.currentUser;
-
-        if (!user) {
-          console.warn('WebSocket connection skipped: login required.');
-          return;
-        }
-
         const token = await user.getIdToken();
 
-        if (!active) return;
+        // Ignore stale attempts after logout, account changes, or unmount.
+        if (!active || attempt !== connectionAttempt) {
+          return;
+        }
 
         const proto =
           window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 
         const query = `?token=${encodeURIComponent(token)}`;
 
-        ws = new WebSocket(
+        const socket = new WebSocket(
           `${proto}//${window.location.host}/ws/office${query}`,
         );
 
-        ws.onmessage = (ev) => {
+        ws = socket;
+
+        socket.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data) as {
               type: string;
@@ -188,22 +198,39 @@ export default function App() {
           }
         };
 
-        ws.onerror = (error) => {
+        socket.onerror = (error) => {
           console.error('Office WebSocket error:', error);
         };
+
+        socket.onclose = () => {
+          if (ws === socket) {
+            ws = null;
+          }
+        };
       } catch (error) {
-        console.error('Office WebSocket connection failed:', error);
+        if (active && attempt === connectionAttempt) {
+          console.error('Office WebSocket connection failed:', error);
+        }
       }
     };
 
-    void connectOfficeWs();
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      void connectOfficeWs(user);
+    });
 
     return () => {
       active = false;
-      ws?.close();
+      connectionAttempt++;
+      unsubscribe();
+
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
     };
   }, []);
 
+  // Load application data after authentication and clear it after logout.
   useEffect(() => {
     let active = true;
 
@@ -481,4 +508,4 @@ export default function App() {
       />
     </div>
   );
-}
+                         }
