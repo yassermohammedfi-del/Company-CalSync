@@ -50,7 +50,8 @@ import * as workspace from './src/server/workspace.ts';
 
 dotenv.config();
 
-const PORT = 3000;
+// Updated: Use the hosting platform's assigned port, or 3000 locally.
+const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
   const app = express();
@@ -339,7 +340,6 @@ async function startServer() {
         })
         .returning();
 
-      // Check if message contains an operational command (e.g. Salma calling Mohamed or creating a task)
       if (
         emp.slug === 'salma' &&
         (/اتصل|اتصلي|كلم|كلمي/.test(content) && /محمد|ليلى|عمر/.test(content))
@@ -377,7 +377,6 @@ async function startServer() {
         return;
       }
 
-      // Retrieve recent chat history + isolated & shared memories
       const [history, semanticMems] = await Promise.all([
         db
           .select()
@@ -464,7 +463,7 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
     }
   });
 
-  // Turn-based Voice Call Endpoint (works seamlessly with mic audio or typed fallback)
+  // Turn-based Voice Call Endpoint
   app.post('/api/calls/voice-turn', requireAuth, async (req: AuthRequest, res) => {
     try {
       const employeeId = Number(req.body?.employeeId);
@@ -564,7 +563,7 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
     }
   });
 
-  // Internal Group Meeting inside CalSync
+  // Internal Group Meeting
   app.post('/api/meetings/internal', requireAuth, async (req: AuthRequest, res) => {
     try {
       const topic = String(req.body?.topic || 'اجتماع تنسيقي للفريق').trim();
@@ -633,7 +632,6 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
       await addMemory('company', null, 'meeting', `محضر اجتماع "${topic}": ${summary.slice(0, 400)}`, 4);
       await logAudit('المدير', 'internal_meeting', 'meeting', meeting.id, { topic });
 
-      // Return employees to desks after meeting
       setTimeout(async () => {
         for (const emp of invited) {
           const deskZone = `desk_${emp.slug}` as keyof typeof OFFICE_ZONES;
@@ -946,7 +944,7 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
     }
   });
 
-  // Memories & Semantic Search (gemini-embedding-2)
+  // Memories & Semantic Search
   app.post('/api/memories/search', requireAuth, async (req: AuthRequest, res) => {
     try {
       const query = String(req.body?.query || '').trim();
@@ -1326,7 +1324,7 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
     }
   });
 
-  // Test Workspace OAuth connection cleanly
+  // Test Workspace OAuth connection
   app.post('/api/workspace/test', requireAuth, async (req: AuthRequest, res) => {
     try {
       if (!req.workspaceToken) {
@@ -1351,7 +1349,7 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
     }
   });
 
-  // Admin Panel Overview & CalSync Website API Key Management
+  // Admin Panel Overview & API Key Management
   app.get('/api/admin/overview', requireAuth, async (_req: AuthRequest, res) => {
     try {
       const [keyRow] = await db
@@ -1470,7 +1468,7 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
     }
   });
 
-  // External Website API v1 authenticated with Admin-generated CalSync API Key (X-CallSync-Key or Bearer)
+  // External Website API v1
   const requireSiteApiKey = async (
     req: express.Request,
     res: express.Response,
@@ -1564,7 +1562,6 @@ ${memText ? `\nسياق من الذاكرة المستمرة:\n${memText}` : ''}
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`CalSync server listening on http://0.0.0.0:${PORT}`);
-    // Boot autonomous workers & ensure initial company state
     void ensureCompanySeeded()
       .then(() => startBackgroundEngine())
       .catch((err) => console.error('Background engine startup failed:', err));
