@@ -31,10 +31,13 @@ export function attachWebSockets(httpServer: HttpServer): void {
         return;
       }
 
-      if (token) {
-        await verifyTokenAndManager(token);
-      }
+      if (!token) {
+  socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+  socket.destroy();
+  return;
+}
 
+await verifyTokenAndManager(token);
       if (url.pathname === '/ws/office') {
         wssOffice.handleUpgrade(req, socket, head, (ws) => {
           wssOffice.emit('connection', ws, req);
