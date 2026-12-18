@@ -1,0 +1,6 @@
+{
+  "name": "Call Sync (CalSync)",
+  "description": "شركة افتراضية متكاملة يعمل فيها أربعة موظفين ذكاء اصطناعي مستقلين مع مكتب ثنائي الأبعاد ومكالمات صوتية حقيقية وتكامل Google Workspace.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
