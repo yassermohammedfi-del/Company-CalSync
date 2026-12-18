@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, Settings } from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
@@ -11,7 +12,7 @@ import { OfficeFloorplan } from './components/OfficeFloorplan';
 import { SettingsModal } from './components/SettingsModal';
 import { VoiceCallModal } from './components/VoiceCallModal';
 import { WorkspaceHub } from './components/WorkspaceHub';
-import { auth, authFetch } from './lib/firebase';
+import { auth } from './lib/firebase';
 import type {
   AttendanceLog,
   AuditLogItem,
@@ -26,6 +27,34 @@ import type {
 } from './types';
 
 type ActiveTab = 'office' | 'tasks' | 'comms' | 'workspace' | 'management';
+
+async function authenticatedFetch(
+  url: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  await auth.authStateReady();
+
+  const user = auth.currentUser;
+
+  if (!user) {
+    throw new Error('لازم تسجل الدخول الأول.');
+  }
+
+  const token = await user.getIdToken();
+
+  const headers = new Headers(options.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  return fetch(url, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+  });
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('office');
@@ -48,7 +77,9 @@ export default function App() {
   const [taskFilterEmpId, setTaskFilterEmpId] = useState<number | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<'models' | 'workspace' | 'providers' | 'policies'>('models');
+  const [settingsSection, setSettingsSection] = useState<
+    'models' | 'workspace' | 'providers' | 'policies'
+  >('models');
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
 
   const [isCommandRunning, setIsCommandRunning] = useState(false);
@@ -56,9 +87,17 @@ export default function App() {
 
   const fetchBootstrap = useCallback(async () => {
     try {
-      const res = await authFetch('/api/bootstrap');
-      if (!res.ok) return;
+      const res = await authenticatedFetch('/api/bootstrap');
+
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          console.error('Bootstrap access denied:', res.status);
+        }
+        return;
+      }
+
       const data = await res.json();
+
       setEmployees(data.employees ?? []);
       setTasks(data.tasks ?? []);
       setNotifications(data.notifications ?? []);
@@ -75,79 +114,171 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void fetchBootstrap();
-
     let ws: WebSocket | null = null;
     let active = true;
 
     const connectOfficeWs = async () => {
       try {
-        await auth.authStateReady().catch(() => undefined);
-        const token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+        await auth.authStateReady();
+
+        const user = auth.currentUser;
+
+        if (!user) {
+          console.warn('WebSocket connection skipped: login required.');
+          return;
+        }
+
+        const token = await user.getIdToken();
+
         if (!active) return;
-        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const query = token ? `?token=${encodeURIComponent(token)}` : '';
-        ws = new WebSocket(`${proto}//${window.location.host}/ws/office${query}`);
+
+        const proto =
+          window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+
+        const query = `?token=${encodeURIComponent(token)}`;
+
+        ws = new WebSocket(
+          `${proto}//${window.location.host}/ws/office${query}`,
+        );
+
         ws.onmessage = (ev) => {
-          const msg = JSON.parse(ev.data) as { type: string; payload: unknown };
-          if (msg.type === 'employee:moved') {
-            const p = msg.payload as Partial<Employee> & { id: number };
-            setEmployees((prev) =>
-              prev.map((e) => (e.id === p.id ? { ...e, ...p } : e)),
-            );
-          } else if (msg.type === 'employee:updated') {
-            const p = msg.payload as Partial<Employee> & { id: number };
-            setEmployees((prev) =>
-              prev.map((e) => (e.id === p.id ? { ...e, ...p } : e)),
-            );
-          } else if (msg.type === 'employees:bulk_updated') {
-            setEmployees(msg.payload as Employee[]);
-          } else if (msg.type === 'task:updated') {
-            const t = msg.payload as TaskItem;
-            setTasks((prev) => {
-              const exists = prev.some((x) => x.id === t.id);
-              return exists ? prev.map((x) => (x.id === t.id ? t : x)) : [t, ...prev];
-            });
-          } else if (msg.type === 'notification:created' && msg.payload) {
-            const n = msg.payload as NotificationItem;
-            setNotifications((prev) => [n, ...prev]);
-          } else if (msg.type === 'call:logged' && msg.payload) {
-            const c = msg.payload as CallLog;
-            setCallLogs((prev) => [c, ...prev]);
+          try {
+            const msg = JSON.parse(ev.data) as {
+              type: string;
+              payload: unknown;
+            };
+
+            if (msg.type === 'employee:moved') {
+              const p = msg.payload as Partial<Employee> & { id: number };
+
+              setEmployees((prev) =>
+                prev.map((e) =>
+                  e.id === p.id ? { ...e, ...p } : e,
+                ),
+              );
+            } else if (msg.type === 'employee:updated') {
+              const p = msg.payload as Partial<Employee> & { id: number };
+
+              setEmployees((prev) =>
+                prev.map((e) =>
+                  e.id === p.id ? { ...e, ...p } : e,
+                ),
+              );
+            } else if (msg.type === 'employees:bulk_updated') {
+              setEmployees(msg.payload as Employee[]);
+            } else if (msg.type === 'task:updated') {
+              const t = msg.payload as TaskItem;
+
+              setTasks((prev) => {
+                const exists = prev.some((x) => x.id === t.id);
+
+                return exists
+                  ? prev.map((x) => (x.id === t.id ? t : x))
+                  : [t, ...prev];
+              });
+            } else if (msg.type === 'notification:created' && msg.payload) {
+              const n = msg.payload as NotificationItem;
+              setNotifications((prev) => [n, ...prev]);
+            } else if (msg.type === 'call:logged' && msg.payload) {
+              const c = msg.payload as CallLog;
+              setCallLogs((prev) => [c, ...prev]);
+            }
+          } catch (error) {
+            console.error('WebSocket message parsing failed:', error);
           }
         };
-      } catch {
-        // Ignore transient WS connect error
+
+        ws.onerror = (error) => {
+          console.error('Office WebSocket error:', error);
+        };
+      } catch (error) {
+        console.error('Office WebSocket connection failed:', error);
       }
     };
 
     void connectOfficeWs();
+
     return () => {
       active = false;
       ws?.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadAfterAuthentication = async () => {
+      try {
+        await auth.authStateReady();
+
+        if (!active) return;
+
+        if (auth.currentUser) {
+          await fetchBootstrap();
+        }
+      } catch (error) {
+        console.error('Authentication initialization failed:', error);
+      }
+    };
+
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      if (user) {
+        void fetchBootstrap();
+      } else {
+        setEmployees([]);
+        setTasks([]);
+        setNotifications([]);
+        setMeetings([]);
+        setCallLogs([]);
+        setAttendanceLogs([]);
+        setLeaveRequests([]);
+        setAuditLogs([]);
+        setMemories([]);
+        setSettings({});
+      }
+    });
+
+    void loadAfterAuthentication();
+
+    return () => {
+      active = false;
+      unsubscribe();
     };
   }, [fetchBootstrap]);
 
   const handleSendCommand = async (command: string) => {
     setIsCommandRunning(true);
     setCommandFeedback(null);
+
     try {
-      const res = await authFetch('/api/commands', {
+      const res = await authenticatedFetch('/api/commands', {
         method: 'POST',
         body: JSON.stringify({ command }),
       });
+
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تنفيذ الأمر');
+
+      if (!res.ok) {
+        throw new Error(data.error || 'تعذر تنفيذ الأمر');
+      }
+
       setCommandFeedback(data.message);
+
       if (data.audio?.audioBase64) {
         const audio = new Audio(
           `data:${data.audio.mimeType || 'audio/wav'};base64,${data.audio.audioBase64}`,
         );
+
         void audio.play();
       }
+
       await fetchBootstrap();
     } catch (err) {
-      setCommandFeedback(err instanceof Error ? err.message : 'حدث خطأ في تنفيذ الأمر');
+      setCommandFeedback(
+        err instanceof Error
+          ? err.message
+          : 'حدث خطأ في تنفيذ الأمر',
+      );
     } finally {
       setIsCommandRunning(false);
     }
@@ -159,7 +290,6 @@ export default function App() {
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between gap-8 sticky top-0 z-30">
-        {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={() => setActiveTab('office')}
@@ -168,7 +298,6 @@ export default function App() {
           CalSync
         </button>
 
-        {/* Zone 2: Concise single-line navigation links */}
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
           {[
             { id: 'office', label: 'المقر الافتراضي' },
@@ -192,7 +321,6 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Zone 3: Primary Action & Utility Triggers */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
@@ -203,6 +331,7 @@ export default function App() {
             <Bell className="w-4 h-4" />
             <span className="font-mono-tabular">{unreadCount}</span>
           </button>
+
           <button
             type="button"
             onClick={() => {
