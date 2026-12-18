@@ -21,6 +21,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 let authInstance: Auth;
+
 try {
   authInstance = initializeAuth(app, {
     persistence: [
@@ -41,9 +42,14 @@ export const ALLOWED_MANAGER_EMAIL = 'y3ssermohamedd@gmail.com';
 
 export function getUserEmail(user: User | null | undefined): string {
   if (!user) return '';
+
   const direct = (user.email || '').toLowerCase().trim();
+
   if (direct) return direct;
-  const fromProvider = user.providerData?.find((p) => p?.email)?.email || '';
+
+  const fromProvider =
+    user.providerData?.find((p) => p?.email)?.email || '';
+
   return fromProvider.toLowerCase().trim();
 }
 
@@ -63,21 +69,24 @@ export const WORKSPACE_SCOPES = [
 ] as const;
 
 const provider = new GoogleAuthProvider();
+
 for (const scope of WORKSPACE_SCOPES) {
   provider.addScope(scope);
 }
+
 provider.setCustomParameters({
   prompt: 'select_account',
   login_hint: ALLOWED_MANAGER_EMAIL,
 });
 
 const basicProvider = new GoogleAuthProvider();
+
 basicProvider.setCustomParameters({
   prompt: 'select_account',
   login_hint: ALLOWED_MANAGER_EMAIL,
 });
 
-// In-memory OAuth access token cache (never stored in localStorage/sessionStorage)
+// OAuth access token cache (memory only)
 let cachedWorkspaceToken: string | null = null;
 let isSigningIn = false;
 
@@ -92,20 +101,22 @@ export const isInsideIframe = (): boolean => {
 export const initAuth = (
   onReady: (user: User | null, workspaceToken: string | null) => void,
 ) => {
-  // Check any redirect result when running in a standalone (top-level) browser tab
   if (!isInsideIframe()) {
     void getRedirectResult(auth)
       .then((result) => {
         if (result) {
-          const credential = GoogleAuthProvider.credentialFromResult(result);
+          const credential =
+            GoogleAuthProvider.credentialFromResult(result);
+
           if (credential?.accessToken) {
             cachedWorkspaceToken = credential.accessToken;
           }
+
           onReady(result.user, cachedWorkspaceToken);
         }
       })
-      .catch(() => {
-        // Redirect result is optional; ignore transient errors
+      .catch((error) => {
+        console.error('Google redirect result error:', error);
       });
   }
 
@@ -114,6 +125,7 @@ export const initAuth = (
       onReady(user, cachedWorkspaceToken);
       return;
     }
+
     if (!isSigningIn) {
       cachedWorkspaceToken = null;
       onReady(null, null);
@@ -126,10 +138,15 @@ export const signInManagerWithGoogle = async (): Promise<{
   accessToken: string | null;
 }> => {
   isSigningIn = true;
+
   try {
     const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
+
+    const credential =
+      GoogleAuthProvider.credentialFromResult(result);
+
     cachedWorkspaceToken = credential?.accessToken ?? null;
+
     return {
       user: result.user,
       accessToken: cachedWorkspaceToken,
@@ -144,32 +161,41 @@ export const signInBasicWithGoogle = async (): Promise<{
   accessToken: null;
 }> => {
   isSigningIn = true;
+
   try {
     const result = await signInWithPopup(auth, basicProvider);
+
     cachedWorkspaceToken = null;
+
     return {
       user: result.user,
       accessToken: null,
     };
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
-    // Only use redirect fallback when NOT embedded in an iframe (Google blocks iframe redirects)
+
     if (
       !isInsideIframe() &&
-      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+      (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      )
     ) {
       await signInWithRedirect(auth, basicProvider);
     }
+
     throw err;
   } finally {
     isSigningIn = false;
   }
 };
 
-export const getWorkspaceToken = (): string | null => cachedWorkspaceToken;
+export const getWorkspaceToken = (): string | null =>
+  cachedWorkspaceToken;
 
 export const disconnectWorkspace = async (): Promise<void> => {
   cachedWorkspaceToken = null;
+
   if (auth.currentUser) {
     await signOut(auth).catch(() => undefined);
   }
@@ -177,23 +203,42 @@ export const disconnectWorkspace = async (): Promise<void> => {
 
 export const signOutManager = disconnectWorkspace;
 
-export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  await auth.authStateReady().catch(() => undefined);
+// All protected API requests must have a valid Firebase session.
+export async function authFetch(
+  input: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  await auth.authStateReady();
+
   const user = auth.currentUser;
-  const headers = new Headers(init.headers);
-  if (user) {
-    try {
-      const idToken = await user.getIdToken();
-      headers.set('Authorization', `Bearer ${idToken}`);
-    } catch {
-      // Proceed without Firebase ID token if session is in direct owner mode
-    }
+
+  if (!user) {
+    throw new Error('يجب تسجيل الدخول قبل استخدام هذه الخدمة.');
   }
+
+  const idToken = await user.getIdToken();
+
+  if (!idToken) {
+    throw new Error('تعذر الحصول على رمز تسجيل الدخول من Firebase.');
+  }
+
+  const headers = new Headers(init.headers);
+
+  headers.set('Authorization', `Bearer ${idToken}`);
+
   if (cachedWorkspaceToken) {
     headers.set('X-Workspace-Token', cachedWorkspaceToken);
   }
-  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+
+  if (
+    typeof init.body === 'string' &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(input, { ...init, headers });
+
+  return fetch(input, {
+    ...init,
+    headers,
+  });
 }
